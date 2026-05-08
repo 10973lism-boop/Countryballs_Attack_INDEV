@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Countryballs Attack 3D</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #000; font-family: Arial, sans-serif; }
+    #ui {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      color: white;
+      z-index: 10;
+      font-size: 18px;
+      text-shadow: 0 0 5px black;
+    }
+    #menu {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at center, #222, #000);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      z-index: 20;
+      text-align: center;
+    }
+    #menu button {
+      margin-top: 20px;
+      padding: 10px 20px;
+      font-size: 18px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+<div id="menu">
+  <h1>Countryballs Attack 3D</h1>
+  <p>Move: A / D or Arrow Keys<br>Shoot: Space</p>
+  <button id="startBtn">Start Game</button>
+</div>
+
+<div id="ui">
+  <div id="score">Score: 0</div>
+  <div id="health">Health: 100</div>
+  <div id="wave">Wave: 1</div>
+</div>
+
+<script src="https://unpkg.com/three@0.152.2/build/three.min.js"></script>
+
+<script>
+/* ------------------------------
+   BASIC THREE.JS SETUP
+--------------------------------*/
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+/* ------------------------------
+   LIGHTING
+--------------------------------*/
+const ambient = new THREE.AmbientLight(0x404040, 0.7);
+scene.add(ambient);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+dirLight.position.set(10, 20, 10);
+dirLight.castShadow = true;
+scene.add(dirLight);
+
+/* ------------------------------
+   GROUND
+--------------------------------*/
+const planeGeo = new THREE.PlaneGeometry(50, 50);
+const planeMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+const plane = new THREE.Mesh(planeGeo, planeMat);
+plane.rotation.x = -Math.PI / 2;
+plane.position.y = -4;
+plane.receiveShadow = true;
+scene.add(plane);
+
+/* ------------------------------
+   COUNTRYBALL TEXTURES
+--------------------------------*/
+function makeCountryballTexture(colors) {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = colors[0];
+  ctx.fillRect(0, 0, size, size);
+
+  if (colors[1]) {
+    ctx.fillStyle = colors[1];
+    ctx.fillRect(0, size/2, size, size/2);
+  }
+
+  if (colors[2]) {
+    ctx.fillStyle = colors[2];
+    ctx.fillRect(0, 0, size/3, size);
+  }
+
+  ctx.fillStyle = "white";
+  ctx.beginPath();
+  ctx.arc(size*0.35, size*0.35, size*0.12, 0, Math.PI*2);
+  ctx.arc(size*0.6, size*0.35, size*0.12, 0, Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle = "black";
+  ctx.beginPath();
+  ctx.arc(size*0.35, size*0.35, size*0.06, 0, Math.PI*2);
+  ctx.arc(size*0.6, size*0.35, size*0.06, 0, Math.PI*2);
+  ctx.fill();
+
+  return new THREE.CanvasTexture(canvas);
+}
+
+const flagSets = [
+  ["#ffffff", "#ff0000"],
+  ["#0000ff", "#ffffff", "#ff0000"],
+  ["#ff0000", "#ffff00"],
+  ["#000000", "#ff0000", "#ffcc00"],
+  ["#ffffff", "#0000ff", "#ff0000"]
+];
+
+const countryballMaterials = flagSets.map(colors =>
+  new THREE.MeshStandardMaterial({ map: makeCountryballTexture(colors) })
+);
+
+/* ------------------------------
+   PLAYER
+--------------------------------*/
+const playerGeo = new THREE.SphereGeometry(1, 32, 32);
+const playerMat = new THREE.MeshStandardMaterial({ color: 0x00ffff });
+const player = new THREE.Mesh(playerGeo, playerMat);
+player.position.set(0, -3, 10);
+player.castShadow = true;
+scene.add(player);
+
+// initial camera placement
+camera.position.set(0, 5, 20);
+camera.lookAt(player.position);
+
+/* ------------------------------
+   INPUT & MOVEMENT
+--------------------------------*/
+let keys = {};
+document.addEventListener("keydown", e => keys[e.key] = true);
+document.addEventListener("keyup", e => keys[e.key] = false);
+
+function movePlayer() {
+  if (keys["a"] || keys["ArrowLeft"]) player.position.x -= 0.25;
+  if (keys["d"] || keys["ArrowRight"]) player.position.x += 0.25;
+  player.position.x = Math.max(-10, Math.min(10, player.position.x));
+}
+
+/* ------------------------------
+   SHOOTING
+--------------------------------*/
+let bullets = [];
+let canShoot = true;
+
+function shoot() {
+  if (!canShoot) return;
+  canShoot = false;
+  setTimeout(() => canShoot = true, 200);
+
+  const geo = new THREE.SphereGeometry(0.2, 16, 16);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffff00, emissive: 0xffee00 });
+  const bullet = new THREE.Mesh(geo, mat);
+  bullet.position.copy(player.position);
+  bullet.position.y += 0.3;
+  bullet.velocity = new THREE.Vector3(0, 0, -1);
+  scene.add(bullet);
+  bullets.push(bullet);
+}
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") shoot();
+});
+
+/* ------------------------------
+   ENEMIES + BOSS
+--------------------------------*/
+let countryballs = [];
+let score = 0;
+let health = 100;
+let wave = 1;
+let spawnInterval = 1200;
+let lastSpawn = 0;
+let gameOver = false;
+let boss = null;
+let bossActive = false;
+
+const scoreEl = document.getElementById("score");
+const healthEl = document.getElementById("health");
+const waveEl = document.getElementById("wave");
+
+function spawnCountryball() {
+  const geo = new THREE.SphereGeometry(1, 32, 32);
+  const mat = countryballMaterials[Math.floor(Math.random() * countryballMaterials.length)];
+  const ball = new THREE.Mesh(geo, mat);
+
+  ball.position.set(
+    (Math.random() - 0.5) * 18,
+    -3 + (Math.random() - 0.5) * 4,
+    -40
+  );
+
+  ball.speed = 0.18 + Math.random() * 0.15 + wave * 0.02;
+  ball.castShadow = true;
+  scene.add(ball);
+  countryballs.push(ball);
+}
+
+function spawnBoss() {
+  const geo = new THREE.SphereGeometry(3, 32, 32);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffaa00, emissive: 0xff6600 });
+  boss = new THREE.Mesh(geo, mat);
+  boss.position.set(0, -1, -50);
+  boss.speed = 0.12;
+  boss.hp = 30;
+  boss.castShadow = true;
+  scene.add(boss);
+  bossActive = true;
+}
+
+/* ------------------------------
+   COLLISIONS + EXPLOSIONS
+--------------------------------*/
+function explodeAt(obj) {
+  const geo = new THREE.SphereGeometry(0.5, 16, 16);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xff0000, emissive: 0xff2200 });
+  const boom = new THREE.Mesh(geo, mat);
+  boom.position.copy(obj.position);
+  scene.add(boom);
+
+  let scale = 1;
+  const interval = setInterval(() => {
+    scale += 0.3;
+    boom.scale.set(scale, scale, scale);
+    boom.material.opacity = (2 - scale);
+    boom.material.transparent = true;
+    if (scale > 2) {
+      clearInterval(interval);
+      scene.remove(boom);
+    }
+  }, 30);
+}
+
+function checkCollisions() {
+  // bullets vs enemies / boss
+  bullets.forEach((b, bi) => {
+    countryballs.forEach((ball, ci) => {
+      const dx = b.position.x - ball.position.x;
+      const dy = b.position.y - ball.position.y;
+      const dz = b.position.z - ball.position.z;
+      if (Math.sqrt(dx*dx + dy*dy + dz*dz) < 1.4) {
+        explodeAt(ball);
+        scene.remove(ball);
+        countryballs.splice(ci, 1);
+        scene.remove(b);
+        bullets.splice(bi, 1);
+        score += 5;
+      }
+    });
+
+    if (bossActive && boss) {
+      const dx = b.position.x - boss.position.x;
+      const dy = b.position.y - boss.position.y;
+      const dz = b.position.z - boss.position.z;
+      if (Math.sqrt(dx*dx + dy*dy + dz*dz) < 3.5) {
+        explodeAt(boss);
+        boss.hp -= 1;
+        scene.remove(b);
+        bullets.splice(bi, 1);
+        score += 10;
+        if (boss.hp <= 0 && !gameOver) {
+          gameOver = true;
+          alert("You defeated Sunball! Final Score: " + score);
+          location.reload();
+        }
+      }
+    }
+  });
+
+  // enemies vs player
+  countryballs.forEach((ball, ci) => {
+    const dx = ball.position.x - player.position.x;
+    const dy = ball.position.y - player.position.y;
+    const dz = ball.position.z - player.position.z;
+    if (Math.sqrt(dx*dx + dy*dy + dz*dz) < 1.8) {
+      health -= 10;
+      healthEl.textContent = "Health: " + health;
+      explodeAt(ball);
+      scene.remove(ball);
+      countryballs.splice(ci, 1);
+
+      if (health <= 0 && !gameOver) {
+        gameOver = true;
+        const popup = document.createElement("div");
+        popup.style.position = "fixed";
+        popup.style.top = "50%";
+        popup.style.left = "50%";
+        popup.style.transform = "translate(-50%, -50%)";
+        popup.style.padding = "20px";
+        popup.style.background = "white";
+        popup.style.border = "2px solid black";
+        popup.style.fontSize = "20px";
+        popup.innerText = "Game Over! Final Score: " + score;
+        document.body.appendChild(popup);
+        location.reload();
+      }
+    }
+  });
+}
+
+/* ------------------------------
+   GAME LOOP
+--------------------------------*/
+let started = false;
+let lastTime = performance.now();
+
+function gameLoop(now) {
+  requestAnimationFrame(gameLoop);
+
+  if (!started || gameOver) {
+    renderer.render(scene, camera);
+    return;
+  }
+
+  const delta = (now - lastTime) / 1000;
+  lastTime = now;
+
+  movePlayer();
+
+  // update bullets
+  bullets.forEach(b => b.position.addScaledVector(b.velocity, delta * 60));
+
+  // update enemies
+  countryballs.forEach(ball => {
+    ball.position.z += ball.speed * delta * 60;
+  });
+
+  // boss movement (simple forward)
+  if (bossActive && boss) {
+    boss.position.z += boss.speed * delta * 60;
+  }
+
+  checkCollisions();
+
+  // spawn enemies
+  if (now - lastSpawn > spawnInterval && !bossActive) {
+    spawnCountryball();
+    lastSpawn = now;
+  }
+
+  // wave / boss logic
+  if (score > wave * 30 && !bossActive) {
+    wave++;
+    waveEl.textContent = "Wave: " + wave;
+    spawnInterval = Math.max(400, spawnInterval - 80);
+    if (wave % 3 === 0) spawnBoss();
+  }
+
+  // camera follow player
+  camera.position.x = player.position.x;
+  camera.position.z = player.position.z + 20;
+  camera.position.y = player.position.y + 5;
+  camera.lookAt(player.position);
+
+  // UI
+  scoreEl.textContent = "Score: " + score;
+  healthEl.textContent = "Health: " + health;
+
+  renderer.render(scene, camera);
+}
+
+/* ------------------------------
+   START BUTTON
+--------------------------------*/
+document.getElementById("startBtn").addEventListener("click", () => {
+  document.getElementById("menu").style.display = "none";
+  started = true;
+  lastTime = performance.now();
+});
+
+/* ------------------------------
+   START LOOP
+--------------------------------*/
+requestAnimationFrame(gameLoop);
+
+/* ------------------------------
+   RESIZE
+--------------------------------*/
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+
+</body>
+</html>th
